@@ -1,0 +1,6 @@
+.godot/
+build/
+preview/
+release/
+*.tmp
+.DS_Store
