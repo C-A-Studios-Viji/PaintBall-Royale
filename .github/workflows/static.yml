@@ -38,6 +38,12 @@ jobs:
           test -s preview/index.html
           test -s preview/index.wasm
           test -s preview/index.pck
+      - name: Include Nebulate and daily challenges
+        run: |
+          mkdir -p preview/nebulate
+          cp -R nebulate/. preview/nebulate/
+          test -s preview/nebulate/index.html
+          test -s preview/nebulate/daily.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
