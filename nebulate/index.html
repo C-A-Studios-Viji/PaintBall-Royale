@@ -29,8 +29,8 @@ function write(v){try{localStorage.setItem(SAVE+date,JSON.stringify(v));return t
 function show(id){for(const name of ["loading","welcome","game","result"])$(name).classList.toggle("hidden",name!==id)}
 function text(id,v){$(id).textContent=v}
 function updateEnergy(){const points=state?state.energy:0,p=Math.max(0,Math.min(100,Math.round(points/TARGET*100)));text("energy",points.toLocaleString()+" EP");text("distance",points>=TARGET?"Horizon reached":(TARGET-points).toLocaleString()+" EP to horizon");$("progress-fill").style.width=p+"%";$("progress").setAttribute("aria-valuenow",Math.max(0,Math.min(TARGET,points)));text("progress-text",p+"% to the horizon");text("sector",points>=TARGET?"EVENT HORIZON":p>=70?"PHOTON SPHERE":p>=35?"DEEP SPACE":"OUTER ORBIT")}
-function welcome(){state=null;animation=null;$("legendary").classList.add("hidden");updateEnergy();text("theme-name",deck.theme);text("theme-desc",deck.desc);let existing=read();if(existing?.status==="active"){existing.status="disqualified";existing.reason="The previous page was left or refreshed.";write(existing)}$("start").disabled=!!existing||!storageOK;text("notice",!storageOK?"Local storage is unavailable. Practice mode is still available.":existing?"Daily attempt already "+(existing.status==="completed"?"completed":existing.status==="disqualified"?"disqualified":"used")+". New expedition at 00:00 UTC.":"A new shared challenge begins at 00:00 UTC.");show("welcome")}
-function start(mode){text("share","Copy result");if(mode==="daily"&&dateKey()!==date){location.reload();return}if(mode==="daily"&&(read()||!storageOK))return welcome();state={mode,status:"active",index:0,energy:0,history:[],used:[],ascended:false,awaiting:false};if(mode==="daily"&&!write(state)){state=null;return welcome()}show("game");renderRound()}
+function welcome(){state=null;animation=null;$("legendary").classList.add("hidden");updateEnergy();text("theme-name",deck.theme);text("theme-desc",deck.desc);let existing=read(),recovered=false;if(existing&&existing.oracleVersion!==3&&existing.history?.some(r=>r.kind==="pending")&&!existing.history.some(r=>r.kind==="good")){try{const mark=SAVE+date+":oracle-recovery-v3";if(!localStorage.getItem(mark)){localStorage.setItem(mark,"1");localStorage.removeItem(SAVE+date);existing=null;recovered=true}}catch{storageOK=false}}if(existing?.status==="active"){existing.status="disqualified";existing.reason="The previous page was left or refreshed.";write(existing)}$("start").disabled=!!existing||!storageOK;text("notice",!storageOK?"Local storage is unavailable. Practice mode is still available.":existing?"Daily attempt already "+(existing.status==="completed"?"completed":existing.status==="disqualified"?"disqualified":"used")+". New expedition at 00:00 UTC.":recovered?"ORACLE was upgraded. Your previous all-unverified attempt has been reset once.":"A new shared challenge begins at 00:00 UTC.");show("welcome")}
+function start(mode){text("share","Copy result");if(mode==="daily"&&dateKey()!==date){location.reload();return}if(mode==="daily"&&(read()||!storageOK))return welcome();state={mode,status:"active",index:0,energy:0,history:[],used:[],ascended:false,awaiting:false,verifying:false,oracleVersion:3};if(mode==="daily"&&!write(state)){state=null;return welcome()}show("game");renderRound()}
 function current(){return deck.questions[state.index]}
 function renderRound(){if(!state||state.status!=="active")return;const q=current();text("round",(state.mode==="daily"?"DAILY EXPEDITION":"PRACTICE")+" · QUEST "+(state.index+1)+" / 8");text("game-theme","Shared connection · "+deck.theme);text("question",q.prompt);$("steps").replaceChildren(...deck.questions.map((_,i)=>{const el=document.createElement("div");el.className="step "+(i<state.history.length?state.history[i].kind:i===state.index?"current":"");return el}));$("answer").value="";$("answer").disabled=false;$("submit").disabled=false;$("skip").disabled=false;$("next").classList.add("hidden");$("feedback").className="feedback hidden";text("char-count","0 letters");state.awaiting=false;state.verifying=false;$("retry").classList.add("hidden");renderHistory("history");updateEnergy();$("answer").focus({preventScroll:true})}
 function renderHistory(id){$(id).replaceChildren(...(state?.history||[]).map((r,i)=>{const row=document.createElement("div"),a=document.createElement("span"),b=document.createElement("b");row.className="history-row";a.textContent=(i+1)+". "+r.answer;b.className=r.kind==="good"?"goodtext":r.kind==="bad"?"badtext":"pendingtext";b.textContent=r.kind==="pending"?"Unverified":(r.points>=0?"+":"")+r.points.toLocaleString()+" EP";row.append(a,b);return row}))}
@@ -104,17 +104,24 @@ if(type==="feline")return !extinct&&has("Felidae")&&!has("Felis catus","Felis si
 if(type==="dinosaur")return rank==="genus"&&has("Dinosauria")&&!has("Aves");
 if(type==="treegenus")return rank==="genus"&&has("Plantae")&&/\b(genus of (?:\w+\s+){0,4}trees|genus of (?:\w+\s+){0,4}shrubs and trees|genus of (?:\w+\s+){0,4}trees and shrubs)\b/i.test(String(t.wikipedia_summary||"").replace(/<[^>]*>/g," "));
 return false}
+function clearlyWrongTaxon(t,type){
+const iconic=t.iconic_taxon_name;
+const known=["Mammalia","Aves","Reptilia","Amphibia","Insecta","Arachnida","Mollusca","Plantae","Fungi","Actinopterygii"];
+if(!known.includes(iconic))return false;
+const expected={reptile:["Reptilia"],penguin:["Aves"],primate:["Mammalia"],fungus:["Fungi"],flower:["Plantae"],treegenus:["Plantae"],raptor:["Aves"],feline:["Mammalia"],shark:[]};
+return Object.hasOwn(expected,type)&&!expected[type].includes(iconic)
+}
 async function liveTaxon(q,input,type){
 const key=norm(input);
 const data=await jsonFetch("https://api.inaturalist.org/v1/taxa/autocomplete?is_active=true&locale=en&per_page=20&q="+encodeURIComponent(input));
 const candidates=(data.results||[]).filter(t=>[t.name,t.preferred_common_name,t.matched_term].some(s=>typeof s==="string"&&norm(s)===key)).slice(0,3);
-for(const c of candidates){
+let wrong=0;for(const c of candidates){
 if(!Number.isSafeInteger(c.id))continue;
 const d=await jsonFetch("https://api.inaturalist.org/v1/taxa/"+c.id+"?locale=en");
-const t=d.results?.[0];if(!t||!checkTaxon(t,type))continue;
+const t=d.results?.[0];if(!t)continue;if(!checkTaxon(t,type)){if(clearlyWrongTaxon(t,type))wrong++;continue}
 return {name:variants(q,t.preferred_common_name||"")||variants(q,t.name||"")||t.preferred_common_name||t.name,source:"iNaturalist taxonomy"};
 }
-return null}
+return candidates.length&&wrong===candidates.length?{invalid:true}:null}
 function wikidataRule(q){
 const v=q.verification;if(v?.source!=="wikidata")return null;
 const validQ=x=>typeof x==="string"&&/^Q[1-9]\d*$/.test(x),validP=x=>typeof x==="string"&&/^P[1-9]\d*$/.test(x);
@@ -143,7 +150,7 @@ async function judge(q,input,used){
 const a=variants(q,input);if(a)return score(q,a,used,"");
 if(!norm(input)||input.length>100)return{kind:"pending",points:0,answer:input,reason:"Enter the exact name of a valid answer."};
 const type=taxonRule(q),wd=wikidataRule(q);
-try{const match=type?await liveTaxon(q,input,type):wd?await liveWikidata(q,input,wd):null;if(match?.name)return score(q,match.name,used,match.source)}
+try{const match=type?await liveTaxon(q,input,type):wd?await liveWikidata(q,input,wd):null;if(match?.name)return score(q,match.name,used,match.source);if(match?.invalid)return{kind:"bad",points:INVALID,answer:input,reason:"Verified name, but it belongs to a different category."}}
 catch{return{kind:"pending",points:0,answer:input,reason:"The verification source is unavailable. Try again or continue with zero EP."}}
 return{kind:"pending",points:0,answer:input,reason:"ORACLE could not confirm this answer for the category. You can try another name or continue with zero EP."}
 }
